@@ -1,0 +1,7 @@
+format:
+  html:
+    toc: true
+    toc-depth: 2
+  docx: default
+execute:
+  echo: false

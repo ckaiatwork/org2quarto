@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# org2quarto - render an Emacs Org file through Quarto using a YAML config.
+#
+# Usage:
+#   org2quarto note.org                     # defaults to format: html
+#   org2quarto note.org -c options.yaml     # all Quarto options from YAML
+#   org2quarto note.org -c options.yaml -t docx
+#   org2quarto note.org -o report.docx -t docx
+#   org2quarto note.org -k                  # keep the intermediate .qmd
+#   org2quarto note.org -e quarto-ext/fontawesome   # install extension first
+#   org2quarto note.org -x _extensions      # use existing _extensions dir
+#
+# Extensions (-e/--extension NAME, repeatable) are installed with
+# `quarto add NAME --no-prompt` into <org dir>/_extensions before rendering;
+# -x/--extensions-dir points at an existing extensions directory instead.
+#
+# The YAML file is the single source of Quarto configuration: its contents are
+# prepended verbatim as the document frontmatter. TITLE/AUTHOR/DATE/SUBTITLE
+# from the Org file are added only when the YAML does not already define them.
+# Relative links/images resolve because rendering happens in the Org file's dir.
+
+set -euo pipefail
+
+QUARTO="${QUARTO:-/opt/data/.local/bin/quarto}"
+PANDOC="${PANDOC:-$(ls -1 /opt/data/.local/opt/quarto-*/bin/tools/*/pandoc 2>/dev/null | head -1)}"
+
+usage() {
+    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+    exit "${1:-1}"
+}
+
+input=""; config=""; to=""; output=""; keep=0; ext_dir=""; extensions=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -c|--config)  config="$2"; shift 2 ;;
+        -t|--to)      to="$2"; shift 2 ;;
+        -o|--output)  output="$2"; shift 2 ;;
+        -k|--keep)    keep=1; shift ;;
+        -e|--extension) extensions+=("$2"); shift 2 ;;
+        -x|--extensions-dir) ext_dir="$2"; shift 2 ;;
+        -h|--help)    usage 0 ;;
+        -*)           echo "unknown option: $1" >&2; usage ;;
+        *)            input="$1"; shift ;;
+    esac
+done
+
+[[ -n "$input" ]] || usage
+[[ -f "$input" ]] || { echo "no such file: $input" >&2; exit 1; }
+[[ -x "$QUARTO" ]] || { echo "quarto not found at $QUARTO" >&2; exit 1; }
+[[ -n "$PANDOC" && -x "$PANDOC" ]] || { echo "bundled pandoc not found" >&2; exit 1; }
+[[ -z "$config" || -f "$config" ]] || { echo "no such config: $config" >&2; exit 1; }
+[[ -z "$ext_dir" || -d "$ext_dir" ]] || { echo "no such extensions dir: $ext_dir" >&2; exit 1; }
+
+input=$(readlink -f "$input")
+[[ -n "$config" ]] && config=$(readlink -f "$config")
+workdir=$(dirname "$input")
+
+# Extensions live in _extensions next to the document (or an explicit dir).
+target_ext_dir="${ext_dir:-$workdir/_extensions}"
+for ext in "${extensions[@]}"; do
+    ( cd "$workdir" && "$QUARTO" add "$ext" --no-prompt )
+done
+[[ ${#extensions[@]} -gt 0 ]] && echo "extensions installed in $target_ext_dir"
+base=$(basename "$input" .org)
+qmd="$workdir/$base.qmd"
+[[ -e "$qmd" ]] && { echo "refusing to overwrite existing $qmd" >&2; exit 1; }
+body=$(mktemp "$workdir/.$base.body.XXXXXX")
+
+cleanup() { rm -f "$body"; [[ $keep -eq 1 ]] || rm -f "$qmd"; }
+trap cleanup EXIT
+
+"$PANDOC" "$input" -f org -t gfm -o "$body"
+
+have_key() { [[ -n "$config" ]] && grep -qiE "^[[:space:]]*$1:" "$config"; }
+
+{
+    echo "---"
+    if [[ -n "$config" ]]; then
+        cat "$config"
+        [[ -z "$(tail -c1 "$config")" ]] && echo
+    fi
+    for key in title subtitle author date; do
+        upper=${key^^}
+        have_key "$key" && continue
+        val=$(sed -nE "s/^#\+${upper}:[[:space:]]*//Ip" "$input" | head -1)
+        [[ -n "$val" ]] && printf '%s: "%s"\n' "$key" "${val//\"/\\\"}"
+    done
+    if ! have_key format; then
+        printf 'format: %s\n' "${to:-html}"
+    fi
+    echo "---"
+    cat "$body"
+} > "$qmd"
+
+render_args=(render "$qmd" --quiet)
+[[ -n "$to" ]] && render_args+=(--to "$to")
+[[ -n "$output" ]] && render_args+=(--output "$output")
+( cd "$workdir" && "$QUARTO" "${render_args[@]}" )

@@ -1,0 +1,15 @@
+#+TITLE: Example Note
+#+AUTHOR: Ch K
+#+DATE: 2026-12-22
+
+* Summary
+This is an *example* Org file rendered through Quarto.
+
+** List
+- Revenue: 120
+- Churn: 2%
+
+| Region | Revenue |
+|--------+---------|
+| East   |     120 |
+| West   |      80 |
