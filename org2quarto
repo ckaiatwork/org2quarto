@@ -69,7 +69,7 @@ body=$(mktemp "$workdir/.$base.body.XXXXXX")
 cleanup() { rm -f "$body"; [[ $keep -eq 1 ]] || rm -f "$qmd"; }
 trap cleanup EXIT
 
-"$PANDOC" "$input" -f org -t gfm -o "$body"
+"$PANDOC" "$input" -f org -t markdown -o "$body"
 
 have_key() { [[ -n "$config" ]] && grep -qiE "^[[:space:]]*$1:" "$config"; }
 

@@ -1,0 +1,42 @@
+# Styling options for org2quarto.
+#
+# Verification status (tested in this container with Quarto 1.8.27):
+#   [tested] keys below were rendered and their effect checked in the output
+#   [doc]    key documented by Quarto's own schema (quarto.org/docs/reference)
+#            but not re-tested here per format
+#
+# Org note: a block or table is only a Quarto cross-referenceable float when
+# it has a NAME (label). Captions on unlabeled tables are plain text.
+
+format:
+  html:
+    # [tested] theme: built-in bootstrap theme, custom .scss, or a list of both.
+    # Bundled themes (1.8.27): cerulean cosmo cyborg darkly flatly journal litera
+    # lumen lux materia minty morph pulse quartz sandstone simplex sketchy slate
+    # solar spacelab superhero united vapor yeti zephyr. Can also be a {light, dark}
+    # pair. Custom scss files must contain a /*-- scss:rules --*/ layer boundary.
+    theme: minty
+    # [tested] extra plain CSS files (in addition to the theme)
+    css: extra.css
+    # [tested] code block styling
+    code-block-bg: true
+    code-block-border-left: "#31BAE9"
+    code-copy: true
+    highlight-style: dracula
+    # [tested] caption placement for tables and figures: top, bottom, margin
+    tbl-cap-location: bottom
+    fig-cap-location: bottom
+    # [tested] alt text on images / make images responsive
+    fig-alt: "A red square"
+    fig-responsive: true
+
+  docx:
+    # [tested] figure alignment in Word: default, left, right, center
+    fig-align: center
+    # [doc] code highlighting for docx
+    highlight-style: github
+    # [doc] use your own Word template for styles
+    # reference-doc: template.docx
+
+# [tested] Pandoc-style options at top level also work, e.g.:
+# css: extra.css

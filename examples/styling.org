@@ -1,0 +1,28 @@
+#+TITLE: Styling Example
+#+AUTHOR: Ch K
+
+* Code Blocks
+#+BEGIN_SRC python
+def add(a, b):
+    return a + b
+
+print(add(1, 2))
+#+END_SRC
+
+* Tables
+#+NAME: tbl-demo
+#+CAPTION: Demo table
+| Name  | Score |
+|-------+-------|
+| Alice |    90 |
+| Bob   |    80 |
+
+See [[tbl-demo]].
+
+* Figures
+#+NAME: fig-red
+#+CAPTION: A red square
+#+ATTR_HTML: :width 200px
+[[./red.png]]
+
+See [[fig-red]].

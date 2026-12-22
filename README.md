@@ -44,7 +44,19 @@ It writes `<name>.qmd` and refuses to overwrite an existing one.
 ```bash
 cd examples
 org2quarto example.org -c options.yaml
+org2quarto styling.org -c styling.yaml
 ```
+
+See [OPTIONS.md](OPTIONS.md) for code-block, theme, table, and figure/image
+sizing options (each key marked tested or doc-only), and
+[examples/README.md](examples/README.md) for what each example covers.
+
+## Notes from testing
+
+- Org `#+NAME` labels drive Quarto cross-references; use `tbl-...` / `fig-...`
+  prefixes (`tbl:a` exports as `{#tbl:a}` and does not become a float).
+- `#+ATTR_HTML: :width ...` is the reliable way to size embedded images; it
+  carries through to both HTML and DOCX.
 
 ## License
 
