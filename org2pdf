@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# org2pdf - export an Emacs Org file to PDF with pandoc (no Quarto, no LaTeX).
+#
+# Usage:
+#   org2pdf note.org                    # writes note.pdf next to note.org
+#   org2pdf note.org -o out/report.pdf
+#   org2pdf note.org -e xelatex         # use another pandoc --pdf-engine
+#   org2pdf note.org -- --toc           # extra args passed to pandoc
+#
+# Default engine is Typst. It is taken from $TYPST, then PATH, then the copy
+# bundled with Quarto. Rendering happens in the Org file's directory so that
+# relative image links resolve.
+
+set -euo pipefail
+
+PANDOC="${PANDOC:-$(command -v pandoc || true)}"
+
+# Resolve symlinks without non-portable `readlink -f` (macOS Bash 3.2).
+resolve_script() {
+    local path=$1 dir target hops=0
+    while [[ -L "$path" ]]; do
+        ((hops += 1))
+        [[ "$hops" -le 40 ]] || { echo "too many symlinks resolving $1" >&2; return 1; }
+        dir=$(cd -P "$(dirname "$path")" && pwd) || return 1
+        target=$(readlink "$path") || return 1
+        if [[ "$target" = /* ]]; then path=$target; else path=$dir/$target; fi
+    done
+    dir=$(cd -P "$(dirname "$path")" && pwd) || return 1
+    printf '%s/%s\n' "$dir" "$(basename "$path")"
+}
+
+SCRIPT_PATH=$(resolve_script "${BASH_SOURCE[0]}") || exit 1
+
+find_typst() {
+    if [[ -n "${TYPST:-}" ]]; then echo "$TYPST"; return; fi
+    if command -v typst >/dev/null; then command -v typst; return; fi
+    command -v quarto >/dev/null || return 0
+    # `quarto --paths` prints Quarto's bin dir first; typst is bundled under tools/<arch>/
+    local bin arch
+    bin=$(quarto --paths 2>/dev/null | head -1)
+    arch=$(uname -m); [[ "$arch" == arm64 ]] && arch=aarch64
+    [[ -x "$bin/tools/$arch/typst" ]] && echo "$bin/tools/$arch/typst"
+}
+
+usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-1}"; }
+
+input=""; output=""; engine=""; extra=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -o|--output)
+            [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || { echo "$1 needs a value" >&2; exit 1; }
+            output="$2"; shift 2 ;;
+        -e|--engine)
+            [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || { echo "$1 needs a value" >&2; exit 1; }
+            engine="$2"; shift 2 ;;
+        -h|--help)   usage 0 ;;
+        --)          shift; extra=("$@"); break ;;
+        -*)          echo "unknown option: $1" >&2; usage ;;
+        *)           input="$1"; shift ;;
+    esac
+done
+
+[[ -n "$input" && -f "$input" ]] || { echo "no such file: ${input:-<none>}" >&2; usage; }
+[[ -n "$PANDOC" ]] || { echo "pandoc not found (set PANDOC)" >&2; exit 1; }
+[[ -f "$SCRIPT_PATH" ]] || { echo "cannot resolve script path: $SCRIPT_PATH" >&2; exit 1; }
+
+abspath() { (cd "$(dirname "$1")" && printf '%s/%s\n' "$(pwd -P)" "$(basename "$1")"); }
+input=$(abspath "$input")
+workdir=$(dirname "$input")
+output="${output:-${input%.org}.pdf}"
+mkdir -p "$(dirname "$output")"
+output=$(abspath "$output")
+
+if [[ -z "$engine" ]]; then
+    engine=$(find_typst)
+    [[ -n "$engine" && -x "$engine" ]] || { echo "typst not found (set TYPST or use -e)" >&2; exit 1; }
+fi
+
+args=(
+    "$input" -f org
+    --number-sections
+    -V papersize=a4 -V fontsize=10pt -V margin.x=2cm -V margin.y=2cm
+)
+
+# Let Pandoc read explicit Org dates, including empty and mixed-case directives.
+if ! grep -Eiq '^[[:space:]]*#\+DATE:' "$input"; then
+    args+=(-M "date=$(date +%Y-%m-%d)")
+fi
+
+if [[ "$engine" == *typst ]]; then
+    layout="$(dirname "$SCRIPT_PATH")/pdf-layout.typ"
+    [[ -f "$layout" ]] || { echo "pdf-layout.typ not found next to script: $layout" >&2; exit 1; }
+    # Two steps: pandoc -> .typ in the Org dir, then typst compile there, so that
+    # image paths stay inside Typst's project root (pandoc's direct PDF route
+    # copies media to a temp dir that Typst refuses to read).
+    typ=$(mktemp "$workdir/.$(basename "${input%.org}").XXXXXX")
+    trap 'rm -f "$typ"' EXIT
+    ( cd "$workdir" && "$PANDOC" "${args[@]}" -t typst -s --include-in-header="$layout" -o "$typ" "${extra[@]+"${extra[@]}"}" )
+    ( cd "$workdir" && "$engine" compile --root "$workdir" "$typ" "$output" )
+else
+    args+=(--pdf-engine="$engine" -V geometry:margin=2cm -V colorlinks=true -o "$output")
+    ( cd "$workdir" && "$PANDOC" "${args[@]}" "${extra[@]+"${extra[@]}"}" )
+fi
+echo "wrote $output"

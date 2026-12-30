@@ -4,8 +4,8 @@
 # Usage:
 #   org2quarto note.org                     # defaults to format: html
 #   org2quarto note.org -c options.yaml     # all Quarto options from YAML
-#   org2quarto note.org -c options.yaml -t docx
-#   org2quarto note.org -o report.docx -t docx
+#   org2quarto note.org -c options.yaml -t pdf
+#   org2quarto note.org -o report.pdf -t pdf
 #   org2quarto note.org -k                  # keep the intermediate .qmd
 #   org2quarto note.org -e quarto-ext/fontawesome   # install extension first
 #   org2quarto note.org -x _extensions      # use existing _extensions dir
@@ -18,76 +18,124 @@
 # prepended verbatim as the document frontmatter. TITLE/AUTHOR/DATE/SUBTITLE
 # from the Org file are added only when the YAML does not already define them.
 # Relative links/images resolve because rendering happens in the Org file's dir.
+#
+# Environment: QUARTO and PANDOC override the binaries found on PATH.
 
 set -euo pipefail
 
-QUARTO="${QUARTO:-/opt/data/.local/bin/quarto}"
-PANDOC="${PANDOC:-$(ls -1 /opt/data/.local/opt/quarto-*/bin/tools/*/pandoc 2>/dev/null | head -1)}"
+QUARTO="${QUARTO:-$(command -v quarto || true)}"
+PANDOC="${PANDOC:-$(command -v pandoc || true)}"
 
 usage() {
-    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
     exit "${1:-1}"
+}
+
+# Check before accessing $2 under nounset, including a following option.
+require_value() {
+    [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || { echo "$1 needs a value" >&2; exit 1; }
 }
 
 input=""; config=""; to=""; output=""; keep=0; ext_dir=""; extensions=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        -c|--config)  config="$2"; shift 2 ;;
-        -t|--to)      to="$2"; shift 2 ;;
-        -o|--output)  output="$2"; shift 2 ;;
-        -k|--keep)    keep=1; shift ;;
-        -e|--extension) extensions+=("$2"); shift 2 ;;
-        -x|--extensions-dir) ext_dir="$2"; shift 2 ;;
-        -h|--help)    usage 0 ;;
-        -*)           echo "unknown option: $1" >&2; usage ;;
-        *)            input="$1"; shift ;;
+        -c|--config)         require_value "$@"; config="$2"; shift 2 ;;
+        -t|--to)             require_value "$@"; to="$2"; shift 2 ;;
+        -o|--output)         require_value "$@"; output="$2"; shift 2 ;;
+        -k|--keep)           keep=1; shift ;;
+        -e|--extension)      require_value "$@"; extensions+=("$2"); shift 2 ;;
+        -x|--extensions-dir) require_value "$@"; ext_dir="$2"; shift 2 ;;
+        -h|--help)           usage 0 ;;
+        -*)                  echo "unknown option: $1" >&2; usage ;;
+        *)                   input="$1"; shift ;;
     esac
 done
+[[ -z "$ext_dir" || ${#extensions[@]} -eq 0 ]] || { echo "cannot combine -e/--extension with -x/--extensions-dir" >&2; exit 1; }
 
 [[ -n "$input" ]] || usage
 [[ -f "$input" ]] || { echo "no such file: $input" >&2; exit 1; }
-[[ -x "$QUARTO" ]] || { echo "quarto not found at $QUARTO" >&2; exit 1; }
-[[ -n "$PANDOC" && -x "$PANDOC" ]] || { echo "bundled pandoc not found" >&2; exit 1; }
+[[ -n "$QUARTO" && -x "$QUARTO" ]] || { echo "quarto not found (set QUARTO)" >&2; exit 1; }
+[[ -n "$PANDOC" && -x "$PANDOC" ]] || { echo "pandoc not found (set PANDOC)" >&2; exit 1; }
 [[ -z "$config" || -f "$config" ]] || { echo "no such config: $config" >&2; exit 1; }
 [[ -z "$ext_dir" || -d "$ext_dir" ]] || { echo "no such extensions dir: $ext_dir" >&2; exit 1; }
 
-input=$(readlink -f "$input")
-[[ -n "$config" ]] && config=$(readlink -f "$config")
+abspath() { (cd "$(dirname "$1")" && printf '%s/%s\n' "$(pwd -P)" "$(basename "$1")"); }
+input=$(abspath "$input")
+[[ -n "$config" ]] && config=$(abspath "$config")
 workdir=$(dirname "$input")
 
-# Extensions live in _extensions next to the document (or an explicit dir).
-target_ext_dir="${ext_dir:-$workdir/_extensions}"
-for ext in "${extensions[@]}"; do
+# Find companion files next to the real script, including chained symlinks.
+resolve_script() {
+    local path=$1 dir target hops=0
+    while [[ -L "$path" ]]; do
+        ((hops += 1))
+        [[ $hops -le 40 ]] || { echo "too many symlinks resolving $1" >&2; return 1; }
+        dir=$(cd -P "$(dirname "$path")" && pwd) || return 1
+        target=$(readlink "$path") || return 1
+        if [[ "$target" = /* ]]; then path=$target; else path=$dir/$target; fi
+    done
+    abspath "$path"
+}
+script_path=$(resolve_script "${BASH_SOURCE[0]}")
+filter="$(dirname "$script_path")/figure-width.lua"
+[[ -f "$filter" ]] || { echo "figure-width.lua not found next to script: $filter" >&2; exit 1; }
+
+base=$(basename "$input" .org)
+qmd="$workdir/$base.qmd"
+[[ -e "$qmd" || -L "$qmd" ]] && { echo "refusing to overwrite existing $qmd" >&2; exit 1; }
+target_ext_dir="$workdir/_extensions"
+if [[ -n "$ext_dir" ]]; then
+    ext_dir=$(cd "$ext_dir" && pwd -P)
+    if [[ -e "$target_ext_dir" || -L "$target_ext_dir" ]]; then
+        [[ -d "$target_ext_dir" && "$(cd "$target_ext_dir" && pwd -P)" == "$ext_dir" ]] || {
+            echo "$target_ext_dir already exists and does not point to $ext_dir" >&2; exit 1;
+        }
+    fi
+fi
+body=$(mktemp "$workdir/.$base.body.XXXXXX")
+created_ext_link=0
+cleanup() {
+    local status=$?
+    rm -f "$body"
+    [[ $keep -eq 1 ]] || rm -f "$qmd"
+    # Never remove a preexisting link, or one replaced by another process.
+    if [[ $created_ext_link -eq 1 && -L "$target_ext_dir" && "$(readlink "$target_ext_dir")" == "$ext_dir" ]]; then
+        rm -f "$target_ext_dir"
+    fi
+    return "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+if [[ -n "$ext_dir" && ! -e "$target_ext_dir" && ! -L "$target_ext_dir" ]]; then
+    ln -s "$ext_dir" "$target_ext_dir"
+    created_ext_link=1
+fi
+for ext in "${extensions[@]+"${extensions[@]}"}"; do
     ( cd "$workdir" && "$QUARTO" add "$ext" --no-prompt )
 done
 [[ ${#extensions[@]} -gt 0 ]] && echo "extensions installed in $target_ext_dir"
-base=$(basename "$input" .org)
-qmd="$workdir/$base.qmd"
-[[ -e "$qmd" ]] && { echo "refusing to overwrite existing $qmd" >&2; exit 1; }
-body=$(mktemp "$workdir/.$base.body.XXXXXX")
 
-cleanup() { rm -f "$body"; [[ $keep -eq 1 ]] || rm -f "$qmd"; }
-trap cleanup EXIT
+"$PANDOC" "$input" -f org -t markdown --lua-filter="$filter" -o "$body"
 
-"$PANDOC" "$input" -f org -t markdown -o "$body"
-
-have_key() { [[ -n "$config" ]] && grep -qiE "^[[:space:]]*$1:" "$config"; }
+have_key() { [[ -n "$config" ]] && grep -qiE "^$1:" "$config"; }
 
 {
     echo "---"
     if [[ -n "$config" ]]; then
         cat "$config"
-        [[ -z "$(tail -c1 "$config")" ]] && echo
+        [[ -z "$(tail -c1 "$config")" ]] || echo
     fi
     for key in title subtitle author date; do
-        upper=${key^^}
+        upper=$(printf '%s' "$key" | tr '[:lower:]' '[:upper:]')
         have_key "$key" && continue
         val=$(sed -nE "s/^#\+${upper}:[[:space:]]*//Ip" "$input" | head -1)
+        [[ "$key" == date && "$val" == '\today' ]] && val="today"
+        val=${val//\\/\\\\}
         [[ -n "$val" ]] && printf '%s: "%s"\n' "$key" "${val//\"/\\\"}"
     done
-    if ! have_key format; then
-        printf 'format: %s\n' "${to:-html}"
-    fi
+    have_key format || printf 'format: %s\n' "${to:-html}"
     echo "---"
     cat "$body"
 } > "$qmd"
