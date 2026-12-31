@@ -1,0 +1,13 @@
+# This relative theme path assumes the input document is rendered from examples/.
+format:
+  typst:
+    papersize: a4
+    fontsize: 10pt
+    margin:
+      x: 2cm
+      y: 2cm
+    toc: false
+    number-sections: true
+    output-ext: pdf
+    include-in-header:
+      - file: ../pdf-layout.typ
