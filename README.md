@@ -8,7 +8,9 @@ and renders to any Quarto output format (html, pdf, docx, typst, revealjs, epub,
 ## Requirements
 
 - [Quarto CLI](https://quarto.org/docs/get-started/installation.html) and Pandoc,
-  found on `PATH` (override with the `QUARTO` / `PANDOC` environment variables)
+  found on `PATH` (override with the `QUARTO` / `PANDOC` environment variables).
+  When `pandoc` is not on `PATH`, `org2quarto` falls back to the Pandoc bundled
+  with Quarto (`<quarto-bin>/tools/<arch>/pandoc`).
 - bash (works with macOS bash 3.2; no GNU `readlink -f` needed)
 
 ## Usage
@@ -77,6 +79,8 @@ org2pdf note.org -- --toc           # extra args passed to pandoc
 - `figure-width.lua` — Pandoc filter (applied automatically) that moves Org
   `#+ATTR_HTML: :width` from the figure onto the image, so widths survive in Typst output.
 - `pdf-layout.typ` — shared Typst theme (fonts, headings, tables, code, page footer).
+  When Charter/Helvetica Neue/Menlo are not installed, Typst prints "unknown font
+  family" warnings and falls back to its bundled fonts; the output is unaffected.
 
 Keep each helper next to its real script (`figure-width.lua` with `org2quarto`,
 `pdf-layout.typ` with `org2pdf`). Both scripts support installation through symlinks.

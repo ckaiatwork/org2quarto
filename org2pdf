@@ -34,12 +34,13 @@ SCRIPT_PATH=$(resolve_script "${BASH_SOURCE[0]}") || exit 1
 find_typst() {
     if [[ -n "${TYPST:-}" ]]; then echo "$TYPST"; return; fi
     if command -v typst >/dev/null; then command -v typst; return; fi
-    command -v quarto >/dev/null || return 0
     # `quarto --paths` prints Quarto's bin dir first; typst is bundled under tools/<arch>/
-    local bin arch
-    bin=$(quarto --paths 2>/dev/null | head -1)
+    local q bin arch
+    q="${QUARTO:-$(command -v quarto || true)}"
+    [[ -n "$q" && -x "$q" ]] || return 0
+    bin=$("$q" --paths 2>/dev/null | sed -n '1p') || bin=""
     arch=$(uname -m); [[ "$arch" == arm64 ]] && arch=aarch64
-    [[ -x "$bin/tools/$arch/typst" ]] && echo "$bin/tools/$arch/typst"
+    [[ -n "$bin" && -x "$bin/tools/$arch/typst" ]] && echo "$bin/tools/$arch/typst"
 }
 
 usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-1}"; }

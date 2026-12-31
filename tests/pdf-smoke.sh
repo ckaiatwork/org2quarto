@@ -8,6 +8,7 @@ trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "ok - $* ($BASH_VERSION)"; }
 contains() { grep -Fqx -- "$2" "$1" || fail "$1 missing: $2"; }
+[[ -x "$repo/org2pdf" ]] || fail 'org2pdf is not executable'
 run_pdf() { "$BASH" "$repo/org2pdf" "$tmp/input.org" "$@"; }
 expect_error() {
     local diagnostic=$1

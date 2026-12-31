@@ -148,6 +148,29 @@ ORG
         cp "$repo/org2quarto" "$tmp/bin/standalone"
         expect_error 'figure-width.lua not found' "$BASH" "$tmp/bin/standalone" "$tmp/doc/note.org"
     }
+    bundled_pandoc() {
+        # Simulate a standalone Quarto install: no pandoc on PATH, only Quarto's
+        # bundled tools/<arch>/pandoc. Skip when the system PATH already has one.
+        PATH="/usr/bin:/bin" command -v pandoc >/dev/null && return 0
+        local arch qdir
+        arch=$(uname -m); [[ $arch == arm64 ]] && arch=aarch64
+        qdir="$tmp/qt/bin"
+        mkdir -p "$qdir/tools/$arch"
+        ln -s "$(command -v pandoc)" "$qdir/tools/$arch/pandoc"
+        cat > "$qdir/quarto" <<'QUARTO'
+#!/usr/bin/env bash
+case "${1:-}" in
+    --paths) printf '%s\n' "$(cd "$(dirname "$0")" && pwd)"; exit 0 ;;
+    render)  : > "$QUARTO_RENDER_MARKER"; exit 0 ;;
+    *)       exit 0 ;;
+esac
+QUARTO
+        chmod +x "$qdir/quarto"
+        ( unset PANDOC
+          PATH="/usr/bin:/bin:$qdir" QUARTO="$qdir/quarto" QUARTO_RENDER_MARKER="$tmp/bundled-rendered" \
+            "$BASH" "$repo/org2quarto" "$tmp/doc/note.org" ) || fail 'bundled pandoc fallback failed'
+        [[ -f "$tmp/bundled-rendered" ]] || fail 'bundled pandoc fallback did not render'
+    }
     "$2"
     echo "ok - $2 ($BASH_VERSION)"
     exit
@@ -155,7 +178,7 @@ fi
 
 command -v pandoc >/dev/null || fail 'pandoc required for smoke tests'
 failed=0
-for test in metadata nested_keys top_level_keys symlinks missing_values extension_link extension_failure existing_extensions extension_conflict extension_options overwrite_guard missing_helper; do
+for test in metadata nested_keys top_level_keys symlinks missing_values extension_link extension_failure existing_extensions extension_conflict extension_options overwrite_guard missing_helper bundled_pandoc; do
     if ! "$BASH" "$0" --case "$test"; then failed=$((failed + 1)); fi
 done
 if ! "$BASH" "$repo/tests/pdf-smoke.sh"; then failed=$((failed + 1)); fi
