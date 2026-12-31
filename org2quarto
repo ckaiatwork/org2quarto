@@ -24,7 +24,24 @@
 set -euo pipefail
 
 QUARTO="${QUARTO:-$(command -v quarto || true)}"
-PANDOC="${PANDOC:-$(command -v pandoc || true)}"
+
+# Quarto ships its own Pandoc at <quarto-bin>/tools/<arch>/pandoc; fall back to
+# it when pandoc is not on PATH (standalone Quarto installs).
+bundled_tool() { # $1 = quarto executable, $2 = tool name
+    local bin arch
+    bin=$("$1" --paths 2>/dev/null | sed -n '1p') || bin=""
+    arch=$(uname -m)
+    [[ "$arch" == arm64 ]] && arch=aarch64
+    [[ -n "$bin" && -x "$bin/tools/$arch/$2" ]] && printf '%s\n' "$bin/tools/$arch/$2"
+    return 0
+}
+
+if [[ -z "${PANDOC:-}" ]]; then
+    PANDOC=$(command -v pandoc || true)
+    if [[ -z "$PANDOC" && -n "$QUARTO" ]]; then
+        PANDOC=$(bundled_tool "$QUARTO" pandoc)
+    fi
+fi
 
 usage() {
     sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
@@ -50,7 +67,10 @@ while [[ $# -gt 0 ]]; do
         *)                   input="$1"; shift ;;
     esac
 done
-[[ -z "$ext_dir" || ${#extensions[@]} -eq 0 ]] || { echo "cannot combine -e/--extension with -x/--extensions-dir" >&2; exit 1; }
+has_extensions() { [[ -n "${extensions[0]+x}" ]]; }
+if [[ -n "$ext_dir" ]] && has_extensions; then
+    echo "cannot combine -e/--extension with -x/--extensions-dir" >&2; exit 1
+fi
 
 [[ -n "$input" ]] || usage
 [[ -f "$input" ]] || { echo "no such file: $input" >&2; exit 1; }
@@ -115,7 +135,7 @@ fi
 for ext in "${extensions[@]+"${extensions[@]}"}"; do
     ( cd "$workdir" && "$QUARTO" add "$ext" --no-prompt )
 done
-[[ ${#extensions[@]} -gt 0 ]] && echo "extensions installed in $target_ext_dir"
+has_extensions && echo "extensions installed in $target_ext_dir"
 
 "$PANDOC" "$input" -f org -t markdown --lua-filter="$filter" -o "$body"
 
